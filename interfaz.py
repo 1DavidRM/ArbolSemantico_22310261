@@ -154,11 +154,44 @@ class VistaProposiciones(tk.Frame):
 
         cabecera = tk.Frame(self, bg=BG)
         cabecera.pack(fill="x", padx=28, pady=(24, 10))
-        tk.Label(cabecera, text="Reglas Almacenadas", font=(FUENTE, 14, "bold"), bg=BG, fg=TEXTO).pack(side="left")
+        tk.Label(cabecera, text="Proposiciones y Reglas Almacenadas", font=(FUENTE, 14, "bold"), bg=BG, fg=TEXTO).pack(side="left")
 
-        marco = tarjeta(self, fill="both", expand=True, padx=28, pady=(0, 24))
-        self.canvas = tk.Canvas(marco, bg=TARJETA, highlightthickness=0)
-        barra = ttk.Scrollbar(marco, orient="vertical", command=self.canvas.yview)
+        # Contenedor principal dividido en dos paneles (Proposiciones + Reglas)
+        cuerpo = tk.Frame(self, bg=BG)
+        cuerpo.pack(fill="both", expand=True, padx=28, pady=(0, 24))
+
+        # --- PANEL IZQUIERDO: TABLA DE PROPOSICIONES Y LETRAS ---
+        panel_props = tarjeta(cuerpo, side="left", fill="both", expand=False, padx=(0, 14))
+        panel_props.config(width=360)
+        panel_props.pack_propagate(False)
+
+        tk.Label(panel_props, text="Proposiciones Atómicas", font=(FUENTE, 11, "bold"),
+                 bg=TARJETA, fg=TEXTO).pack(anchor="w", padx=16, pady=(14, 8))
+
+        frame_tabla_props = tk.Frame(panel_props, bg=TARJETA)
+        frame_tabla_props.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+        self.tree_props = ttk.Treeview(frame_tabla_props, columns=("letra", "proposicion"), show="headings", height=12)
+        self.tree_props.heading("letra", text="Letra")
+        self.tree_props.heading("proposicion", text="Proposición")
+        self.tree_props.column("letra", width=55, anchor="center", stretch=False)
+        self.tree_props.column("proposicion", width=250, anchor="w", stretch=True)
+
+        scroll_props = ttk.Scrollbar(frame_tabla_props, orient="vertical", command=self.tree_props.yview)
+        self.tree_props.configure(yscrollcommand=scroll_props.set)
+        self.tree_props.pack(side="left", fill="both", expand=True)
+        scroll_props.pack(side="right", fill="y")
+
+        # --- PANEL DERECHO: LISTA DE REGLAS ALMACENADAS ---
+        marco_reglas = tarjeta(cuerpo, side="left", fill="both", expand=True)
+        tk.Label(marco_reglas, text="Reglas Almacenadas", font=(FUENTE, 11, "bold"),
+                 bg=TARJETA, fg=TEXTO).pack(anchor="w", padx=16, pady=(14, 8))
+
+        cont_canvas = tk.Frame(marco_reglas, bg=TARJETA)
+        cont_canvas.pack(fill="both", expand=True, padx=4, pady=(0, 10))
+
+        self.canvas = tk.Canvas(cont_canvas, bg=TARJETA, highlightthickness=0)
+        barra = ttk.Scrollbar(cont_canvas, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=barra.set)
         barra.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -169,6 +202,15 @@ class VistaProposiciones(tk.Frame):
         self.tabla.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
 
     def al_mostrar(self):
+        # 1. Poblar tabla de proposiciones atómicas y sus letras
+        for item in self.tree_props.get_children():
+            self.tree_props.delete(item)
+
+        prop_a_letra, _ = logica.obtener_mapeo_global_proposiciones()
+        for prop, letra in prop_a_letra.items():
+            self.tree_props.insert("", "end", values=(letra, prop))
+
+        # 2. Poblar lista de reglas almacenadas
         for w in self.tabla.winfo_children():
             w.destroy()
 
@@ -176,11 +218,9 @@ class VistaProposiciones(tk.Frame):
             tk.Label(self.tabla, text="No hay reglas almacenadas.", font=(FUENTE, 11), bg=TARJETA, fg=SUAVE, pady=30).pack()
             return
 
-        prop_a_letra, _ = logica.obtener_mapeo_global_proposiciones()
-
         for id_r, r in logica.reglas.items():
             fila = tk.Frame(self.tabla, bg=TARJETA, highlightthickness=1, highlightbackground=BORDE)
-            fila.pack(fill="x", padx=16, pady=8)
+            fila.pack(fill="x", padx=12, pady=6)
 
             items_globales = [("~" if n else "") + prop_a_letra.get(p, p) for p, n in zip(r["proposiciones"], r["negadas"])]
             esquema_global = logica.construir_esquema(items_globales, r["conectores"])
@@ -213,7 +253,7 @@ class VistaArbol(tk.Frame):
 
         # CONTROLES SUPERIORES
         controles = tk.Frame(self, bg=BG)
-        controles.pack(fill="x", padx=28, pady=(16, 6))
+        controles.pack(fill="x", padx=28, pady=(14, 4))
 
         tk.Label(controles, text="Árbol Semántico Unificado", font=(FUENTE, 13, "bold"), bg=BG, fg=TEXTO).pack(side="left")
 
@@ -227,11 +267,11 @@ class VistaArbol(tk.Frame):
         ttk.Checkbutton(controles, text="Podar ramas decididas", variable=self.podar, command=self.dibujar).pack(side="right", padx=12)
 
         # PANEL CHECKBOXES DE REGLAS
-        self.panel_reglas = tarjeta(self, fill="x", padx=28, pady=(2, 6))
+        self.panel_reglas = tarjeta(self, fill="x", padx=28, pady=(2, 4))
         self.f_checks = tk.Frame(self.panel_reglas, bg=TARJETA)
-        self.f_checks.pack(fill="x", padx=12, pady=6)
+        self.f_checks.pack(fill="x", padx=12, pady=5)
 
-        # PANEL DE DETALLES Y ESQUEMA
+        # PANEL DE DETALLES, ESQUEMA Y TABLA DE RAMAS SATISFECHAS
         info_frame = tarjeta(self, fill="x", padx=28, pady=(2, 6))
 
         self.lbl_esquema = tk.Label(info_frame, text="", bg=TARJETA, fg=TEXTO,
@@ -243,8 +283,23 @@ class VistaArbol(tk.Frame):
         self.lbl_leyenda.pack(fill="x", padx=14, pady=(0, 4))
 
         self.lbl_ramas = tk.Label(info_frame, text="", bg=TARJETA, fg=SAT_TEXTO,
-                                  font=(FUENTE, 9, "bold"), anchor="w", justify="left", wraplength=950)
-        self.lbl_ramas.pack(fill="x", padx=14, pady=(0, 6))
+                                  font=(FUENTE, 9, "bold"), anchor="w", justify="left")
+        self.lbl_ramas.pack(fill="x", padx=14, pady=(0, 4))
+
+        # Tabla de Ramas que satisfacen y su traducción a lenguaje natural
+        tabla_ramas_frame = tk.Frame(info_frame, bg=TARJETA)
+        tabla_ramas_frame.pack(fill="x", padx=14, pady=(0, 8))
+
+        self.tree_ramas = ttk.Treeview(tabla_ramas_frame, columns=("esquema", "traduccion"), show="headings", height=4)
+        self.tree_ramas.heading("esquema", text="Rama que satisface (Esquema lógico)")
+        self.tree_ramas.heading("traduccion", text="Traducción a texto legible")
+        self.tree_ramas.column("esquema", width=280, anchor="w", stretch=False)
+        self.tree_ramas.column("traduccion", width=680, anchor="w", stretch=True)
+
+        scroll_ramas = ttk.Scrollbar(tabla_ramas_frame, orient="vertical", command=self.tree_ramas.yview)
+        self.tree_ramas.configure(yscrollcommand=scroll_ramas.set)
+        self.tree_ramas.pack(side="left", fill="x", expand=True)
+        scroll_ramas.pack(side="right", fill="y")
 
         # CANVAS DE DIBUJO
         marco = tarjeta(self, fill="both", expand=True, padx=28, pady=(0, 16))
@@ -344,6 +399,9 @@ class VistaArbol(tk.Frame):
         c = self.canvas
         c.delete("all")
 
+        for item in self.tree_ramas.get_children():
+            self.tree_ramas.delete(item)
+
         ids_activas = self._obtener_ids_activas()
 
         if not ids_activas:
@@ -352,7 +410,7 @@ class VistaArbol(tk.Frame):
             self.lbl_ramas.config(text="")
             return
 
-        prop_a_letra, _ = logica.obtener_mapeo_global_proposiciones(ids_activas)
+        prop_a_letra, letra_a_prop = logica.obtener_mapeo_global_proposiciones(ids_activas)
 
         if len(prop_a_letra) > logica.MAX_VARIABLES:
             self.lbl_esquema.config(text="Límite de variables superado.")
@@ -372,14 +430,26 @@ class VistaArbol(tk.Frame):
 
         satisfechas = logica.obtener_ramificaciones_satisfechas(arbol)
         if satisfechas:
-            esquemas_sat = []
+            self.lbl_ramas.config(
+                text=f"✓ Ramas que satisfacen las reglas seleccionadas ({len(satisfechas)}):",
+                fg=SAT_TEXTO
+            )
             for item in satisfechas:
-                minitermino = " ∧ ".join(f"{'' if val else '~'}{v}" for v, val in item["camino"])
-                esquemas_sat.append(f"({minitermino})" if minitermino else "(True)")
-            texto_sat = f"✓ Ramas que satisfacen las reglas seleccionadas ({len(satisfechas)}): " + "  ∨  ".join(esquemas_sat)
-            self.lbl_ramas.config(text=texto_sat, fg=SAT_TEXTO)
+                if item["camino"]:
+                    esquema_rama = " ∧ ".join(f"{'' if val else '¬'}{v}" for v, val in item["camino"])
+                    texto_traducido = " y ".join(
+                        f"{'' if val else 'no '}{letra_a_prop.get(v, v)}"
+                        for v, val in item["camino"]
+                    )
+                else:
+                    esquema_rama = "Tautología (Verdadero)"
+                    texto_traducido = "Se satisface para cualquier valor de las proposiciones"
+                self.tree_ramas.insert("", "end", values=(esquema_rama, texto_traducido))
         else:
-            self.lbl_ramas.config(text="✗ Ninguna asignación satisface las reglas seleccionadas conjuntamente (Contradicción / Inconsistencia).", fg=INSAT_TEXTO)
+            self.lbl_ramas.config(
+                text="✗ Ninguna asignación satisface las reglas seleccionadas conjuntamente (Contradicción / Inconsistencia).",
+                fg=INSAT_TEXTO
+            )
 
         hojas, niveles = [0], [0]
         self._colocar(arbol, 0, hojas, niveles)
