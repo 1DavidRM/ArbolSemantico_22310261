@@ -28,6 +28,9 @@ INSAT_FONDO, INSAT_BORDE, INSAT_TEXTO = "#FEE2E2", "#EF4444", "#991B1B"
 VAR_FONDO, VAR_BORDE, VAR_TEXTO = "#E0E7FF", "#6366F1", "#312E81"
 RESALTADO_ARISTA = "#059669"
 
+SEL_FONDO, SEL_BORDE, SEL_TEXTO = "#FEF08A", "#0EA5E9", "#0369A1"
+SEL_ARISTA = "#38BDF8"
+
 ESTILOS = {
     "primario": ("#CFDDF7", "#BFD1F3", "#27427A"),
     "peligro": ("#FBE0E0", "#F6CCCC", "#9A3B3B"),
@@ -156,11 +159,9 @@ class VistaProposiciones(tk.Frame):
         cabecera.pack(fill="x", padx=28, pady=(24, 10))
         tk.Label(cabecera, text="Proposiciones y Reglas Almacenadas", font=(FUENTE, 14, "bold"), bg=BG, fg=TEXTO).pack(side="left")
 
-        # Contenedor principal dividido en dos paneles (Proposiciones + Reglas)
         cuerpo = tk.Frame(self, bg=BG)
         cuerpo.pack(fill="both", expand=True, padx=28, pady=(0, 24))
 
-        # --- PANEL IZQUIERDO: TABLA DE PROPOSICIONES Y LETRAS ---
         panel_props = tarjeta(cuerpo, side="left", fill="both", expand=False, padx=(0, 14))
         panel_props.config(width=360)
         panel_props.pack_propagate(False)
@@ -182,7 +183,6 @@ class VistaProposiciones(tk.Frame):
         self.tree_props.pack(side="left", fill="both", expand=True)
         scroll_props.pack(side="right", fill="y")
 
-        # --- PANEL DERECHO: LISTA DE REGLAS ALMACENADAS ---
         marco_reglas = tarjeta(cuerpo, side="left", fill="both", expand=True)
         tk.Label(marco_reglas, text="Reglas Almacenadas", font=(FUENTE, 11, "bold"),
                  bg=TARJETA, fg=TEXTO).pack(anchor="w", padx=16, pady=(14, 8))
@@ -202,7 +202,6 @@ class VistaProposiciones(tk.Frame):
         self.tabla.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
 
     def al_mostrar(self):
-        # 1. Poblar tabla de proposiciones atómicas y sus letras
         for item in self.tree_props.get_children():
             self.tree_props.delete(item)
 
@@ -210,7 +209,6 @@ class VistaProposiciones(tk.Frame):
         for prop, letra in prop_a_letra.items():
             self.tree_props.insert("", "end", values=(letra, prop))
 
-        # 2. Poblar lista de reglas almacenadas
         for w in self.tabla.winfo_children():
             w.destroy()
 
@@ -248,10 +246,14 @@ class VistaArbol(tk.Frame):
         super().__init__(master, bg=BG)
         self.app = app
         self.podar = tk.BooleanVar(value=True)
+        self.modo_encadenamiento = tk.StringVar(value="adelante")
         self.zoom_level = 1.0
         self.reglas_seleccionadas = {}
+        self.ramas_cache = {}
+        self.camino_seleccionado = []
+        self.arbol_actual = None
+        self._ignorando_seleccion = False
 
-        # CONTROLES SUPERIORES
         controles = tk.Frame(self, bg=BG)
         controles.pack(fill="x", padx=28, pady=(14, 4))
 
@@ -264,14 +266,12 @@ class VistaArbol(tk.Frame):
         btn_fit = BotonRedondeado(controles, "Ajustar a Pantalla", self.ajustar_a_pantalla, alto=28)
         btn_fit.pack(side="right", padx=4)
 
-        ttk.Checkbutton(controles, text="Podar ramas decididas", variable=self.podar, command=self.dibujar).pack(side="right", padx=12)
+        ttk.Checkbutton(controles, text="Podar ramas decididas", variable=self.podar, command=self._al_cambiar_reglas).pack(side="right", padx=12)
 
-        # PANEL CHECKBOXES DE REGLAS
         self.panel_reglas = tarjeta(self, fill="x", padx=28, pady=(2, 4))
         self.f_checks = tk.Frame(self.panel_reglas, bg=TARJETA)
         self.f_checks.pack(fill="x", padx=12, pady=5)
 
-        # PANEL DE DETALLES, ESQUEMA Y TABLA DE RAMAS SATISFECHAS
         info_frame = tarjeta(self, fill="x", padx=28, pady=(2, 6))
 
         self.lbl_esquema = tk.Label(info_frame, text="", bg=TARJETA, fg=TEXTO,
@@ -282,26 +282,53 @@ class VistaArbol(tk.Frame):
                                     font=(FUENTE, 9), anchor="w", justify="left")
         self.lbl_leyenda.pack(fill="x", padx=14, pady=(0, 4))
 
-        self.lbl_ramas = tk.Label(info_frame, text="", bg=TARJETA, fg=SAT_TEXTO,
-                                  font=(FUENTE, 9, "bold"), anchor="w", justify="left")
-        self.lbl_ramas.pack(fill="x", padx=14, pady=(0, 4))
+        barra_tabla = tk.Frame(info_frame, bg=TARJETA)
+        barra_tabla.pack(fill="x", padx=14, pady=(2, 4))
 
-        # Tabla de Ramas que satisfacen y su traducción a lenguaje natural
+        self.lbl_ramas = tk.Label(barra_tabla, text="", bg=TARJETA, fg=SAT_TEXTO,
+                                  font=(FUENTE, 9, "bold"), anchor="w", justify="left")
+        self.lbl_ramas.pack(side="left")
+
+        btn_limpiar_sel = tk.Button(
+            barra_tabla, text="Quitar selección de rama", font=(FUENTE, 8),
+            command=self._limpiar_seleccion_rama, bg="#F1F5F9", fg=TEXTO, relief="solid", bd=1
+        )
+        btn_limpiar_sel.pack(side="right", padx=(8, 0))
+
+        frame_enc = tk.Frame(barra_tabla, bg="#EEF2F9", padx=8, pady=2)
+        frame_enc.pack(side="right")
+
+        tk.Label(frame_enc, text="Encadenamiento:", font=(FUENTE, 8, "bold"),
+                 bg="#EEF2F9", fg=TEXTO).pack(side="left", padx=(0, 6))
+
+        ttk.Radiobutton(
+            frame_enc, text="Hacia adelante (abajo)",
+            variable=self.modo_encadenamiento, value="adelante",
+            command=self._actualizar_traduccion_tabla
+        ).pack(side="left", padx=4)
+
+        ttk.Radiobutton(
+            frame_enc, text="Hacia atrás (arriba)",
+            variable=self.modo_encadenamiento, value="atras",
+            command=self._actualizar_traduccion_tabla
+        ).pack(side="left", padx=4)
+
         tabla_ramas_frame = tk.Frame(info_frame, bg=TARJETA)
         tabla_ramas_frame.pack(fill="x", padx=14, pady=(0, 8))
 
-        self.tree_ramas = ttk.Treeview(tabla_ramas_frame, columns=("esquema", "traduccion"), show="headings", height=4)
+        self.tree_ramas = ttk.Treeview(tabla_ramas_frame, columns=("esquema", "traduccion"), show="headings", height=4, selectmode="browse")
         self.tree_ramas.heading("esquema", text="Rama que satisface (Esquema lógico)")
-        self.tree_ramas.heading("traduccion", text="Traducción a texto legible")
-        self.tree_ramas.column("esquema", width=280, anchor="w", stretch=False)
-        self.tree_ramas.column("traduccion", width=680, anchor="w", stretch=True)
+        self.tree_ramas.heading("traduccion", text="Traducción a texto legible (Haz clic para resaltar en el árbol)")
+        self.tree_ramas.column("esquema", width=260, anchor="w", stretch=False)
+        self.tree_ramas.column("traduccion", width=700, anchor="w", stretch=True)
+
+        self.tree_ramas.bind("<<TreeviewSelect>>", self._al_seleccionar_rama_tabla)
 
         scroll_ramas = ttk.Scrollbar(tabla_ramas_frame, orient="vertical", command=self.tree_ramas.yview)
         self.tree_ramas.configure(yscrollcommand=scroll_ramas.set)
         self.tree_ramas.pack(side="left", fill="x", expand=True)
         scroll_ramas.pack(side="right", fill="y")
 
-        # CANVAS DE DIBUJO
         marco = tarjeta(self, fill="both", expand=True, padx=28, pady=(0, 16))
         marco.rowconfigure(0, weight=1)
         marco.columnconfigure(0, weight=1)
@@ -314,7 +341,6 @@ class VistaArbol(tk.Frame):
         sy.grid(row=0, column=1, sticky="ns")
         sx.grid(row=1, column=0, sticky="ew")
 
-        # NAVEGACIÓN Y ARRASTRE DE LIENZO
         self.canvas.bind("<ButtonPress-1>", lambda e: self.canvas.scan_mark(e.x, e.y))
         self.canvas.bind("<B1-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
         self.canvas.bind("<Control-MouseWheel>", self._on_mousewheel_zoom)
@@ -327,7 +353,48 @@ class VistaArbol(tk.Frame):
 
     def cambiar_zoom(self, factor):
         self.zoom_level = max(0.2, min(3.0, self.zoom_level * factor))
+        self._redibujar_canvas()
+
+    def _al_cambiar_reglas(self):
+        self.camino_seleccionado = []
         self.dibujar()
+
+    def _limpiar_seleccion_rama(self):
+        self.camino_seleccionado = []
+        self._ignorando_seleccion = True
+        try:
+            for sel in self.tree_ramas.selection():
+                self.tree_ramas.selection_remove(sel)
+        finally:
+            self._ignorando_seleccion = False
+        self._redibujar_canvas()
+
+    def _al_seleccionar_rama_tabla(self, _event=None):
+        if self._ignorando_seleccion:
+            return
+        seleccion = self.tree_ramas.selection()
+        if not seleccion:
+            return
+        iid = seleccion[0]
+        if iid in self.ramas_cache:
+            self.camino_seleccionado = list(self.ramas_cache[iid])
+            self._redibujar_canvas()
+
+    def _actualizar_traduccion_tabla(self):
+        ids_activas = self._obtener_ids_activas()
+        if not ids_activas:
+            return
+        _, letra_a_prop = logica.obtener_mapeo_global_proposiciones(ids_activas)
+        modo = self.modo_encadenamiento.get()
+        self._ignorando_seleccion = True
+        try:
+            for iid, camino in self.ramas_cache.items():
+                if self.tree_ramas.exists(iid):
+                    esquema_rama = " ∧ ".join(f"{'' if val else '¬'}{v}" for v, val in camino) if camino else "Tautología (Verdadero)"
+                    traduccion = logica.formatear_traduccion_encadenamiento(camino, letra_a_prop, modo=modo)
+                    self.tree_ramas.item(iid, values=(esquema_rama, traduccion))
+        finally:
+            self._ignorando_seleccion = False
 
     def al_mostrar(self):
         for w in self.f_checks.winfo_children():
@@ -337,6 +404,7 @@ class VistaArbol(tk.Frame):
                  bg=TARJETA, fg=TEXTO).pack(side="left", padx=(0, 10))
 
         self.reglas_seleccionadas.clear()
+        self.camino_seleccionado = []
 
         if not logica.reglas:
             tk.Label(self.f_checks, text="(No hay reglas guardadas)", font=(FUENTE, 9),
@@ -352,7 +420,7 @@ class VistaArbol(tk.Frame):
             var = tk.BooleanVar(value=True)
             self.reglas_seleccionadas[id_r] = var
             cb = ttk.Checkbutton(self.f_checks, text=f"R{id_r} ({r['esquema']})",
-                                 variable=var, command=self.dibujar)
+                                 variable=var, command=self._al_cambiar_reglas)
             cb.pack(side="left", padx=6)
 
         self.dibujar()
@@ -361,14 +429,16 @@ class VistaArbol(tk.Frame):
         nuevo_valor = not all(v.get() for v in self.reglas_seleccionadas.values())
         for v in self.reglas_seleccionadas.values():
             v.set(nuevo_valor)
-        self.dibujar()
+        self._al_cambiar_reglas()
 
     def _obtener_ids_activas(self):
         return [id_r for id_r, var in self.reglas_seleccionadas.items() if var.get()]
 
     def ajustar_a_pantalla(self):
-        ids_activas = self._obtener_ids_activas()
-        arbol = logica.construir_arbol_conjunto(ids_activas, podar=self.podar.get())
+        arbol = self.arbol_actual
+        if not arbol:
+            ids_activas = self._obtener_ids_activas()
+            arbol = logica.construir_arbol_conjunto(ids_activas, podar=self.podar.get())
         if not arbol:
             return
 
@@ -385,7 +455,7 @@ class VistaArbol(tk.Frame):
         scale_y = (ch - 100) / altura_total
 
         self.zoom_level = max(0.25, min(1.5, min(scale_x, scale_y)))
-        self.dibujar()
+        self._redibujar_canvas()
 
     def _contar_hojas_y_niveles(self, nodo, nivel, hojas, niveles):
         niveles[0] = max(niveles[0], nivel)
@@ -396,11 +466,16 @@ class VistaArbol(tk.Frame):
             self._contar_hojas_y_niveles(nodo["falso"], nivel + 1, hojas, niveles)
 
     def dibujar(self, *_):
-        c = self.canvas
-        c.delete("all")
+        self.canvas.delete("all")
+        self.arbol_actual = None
 
-        for item in self.tree_ramas.get_children():
-            self.tree_ramas.delete(item)
+        self._ignorando_seleccion = True
+        try:
+            for item in self.tree_ramas.get_children():
+                self.tree_ramas.delete(item)
+            self.ramas_cache.clear()
+        finally:
+            self._ignorando_seleccion = False
 
         ids_activas = self._obtener_ids_activas()
 
@@ -427,29 +502,43 @@ class VistaArbol(tk.Frame):
         arbol = logica.construir_arbol_conjunto(ids_activas, podar=self.podar.get())
         if not arbol:
             return
+        self.arbol_actual = arbol
 
         satisfechas = logica.obtener_ramificaciones_satisfechas(arbol)
-        if satisfechas:
-            self.lbl_ramas.config(
-                text=f"✓ Ramas que satisfacen las reglas seleccionadas ({len(satisfechas)}):",
-                fg=SAT_TEXTO
-            )
-            for item in satisfechas:
-                if item["camino"]:
-                    esquema_rama = " ∧ ".join(f"{'' if val else '¬'}{v}" for v, val in item["camino"])
-                    texto_traducido = " y ".join(
-                        f"{'' if val else 'no '}{letra_a_prop.get(v, v)}"
-                        for v, val in item["camino"]
-                    )
-                else:
-                    esquema_rama = "Tautología (Verdadero)"
-                    texto_traducido = "Se satisface para cualquier valor de las proposiciones"
-                self.tree_ramas.insert("", "end", values=(esquema_rama, texto_traducido))
-        else:
-            self.lbl_ramas.config(
-                text="✗ Ninguna asignación satisface las reglas seleccionadas conjuntamente (Contradicción / Inconsistencia).",
-                fg=INSAT_TEXTO
-            )
+        modo = self.modo_encadenamiento.get()
+
+        self._ignorando_seleccion = True
+        try:
+            if satisfechas:
+                self.lbl_ramas.config(
+                    text=f"✓ Ramas que satisfacen ({len(satisfechas)}):",
+                    fg=SAT_TEXTO
+                )
+                for item in satisfechas:
+                    camino = item["camino"]
+                    if camino:
+                        esquema_rama = " ∧ ".join(f"{'' if val else '¬'}{v}" for v, val in camino)
+                    else:
+                        esquema_rama = "Tautología (Verdadero)"
+                    texto_traducido = logica.formatear_traduccion_encadenamiento(camino, letra_a_prop, modo=modo)
+                    iid = self.tree_ramas.insert("", "end", values=(esquema_rama, texto_traducido))
+                    self.ramas_cache[iid] = camino
+            else:
+                self.lbl_ramas.config(
+                    text="✗ Ninguna asignación satisface las reglas seleccionadas conjuntamente (Inconsistencia).",
+                    fg=INSAT_TEXTO
+                )
+        finally:
+            self._ignorando_seleccion = False
+
+        self._redibujar_canvas()
+
+    def _redibujar_canvas(self):
+        c = self.canvas
+        c.delete("all")
+        arbol = self.arbol_actual
+        if not arbol:
+            return
 
         hojas, niveles = [0], [0]
         self._colocar(arbol, 0, hojas, niveles)
@@ -462,14 +551,21 @@ class VistaArbol(tk.Frame):
         ox = max(60 * self.zoom_level, (ancho_canvas - ancho_arbol) / 2)
         oy = 40 * self.zoom_level
 
-        self._aristas(arbol, ox, oy)
-        self._nodos(arbol, ox, oy)
+        self._aristas(arbol, ox, oy, ruta_actual=[])
+        self._nodos(arbol, ox, oy, ruta_actual=[])
 
         c.configure(scrollregion=(
             0, 0,
             max(ox + ancho_arbol + 100 * self.zoom_level, ancho_canvas + 50),
             oy + niveles[0] * V + 120 * self.zoom_level,
         ))
+
+    def _es_prefijo_seleccionado(self, ruta: list[tuple[str, bool]]) -> bool:
+        if not self.camino_seleccionado:
+            return False
+        if len(ruta) > len(self.camino_seleccionado):
+            return False
+        return self.camino_seleccionado[:len(ruta)] == ruta
 
     def _colocar(self, nodo, nivel, hojas, niveles):
         H = self.BASE_H * self.zoom_level
@@ -488,67 +584,109 @@ class VistaArbol(tk.Frame):
     def _tope(self, nodo):
         return (self.BASE_HOJA_H * self.zoom_level) / 2 if nodo["hoja"] else (self.BASE_R * self.zoom_level)
 
-    def _aristas(self, nodo, ox, oy):
+    def _aristas(self, nodo, ox, oy, ruta_actual: list[tuple[str, bool]]):
         if nodo["hoja"]:
             return
 
         R = self.BASE_R * self.zoom_level
         x1, y1 = ox + nodo["x"], oy + nodo["y"] + R
 
-        for clave, etiqueta in (("verdadero", "V"), ("falso", "F")):
+        for clave, etiqueta, val_bool in (("verdadero", "V", True), ("falso", "F", False)):
             hijo = nodo[clave]
+            ruta_hijo = ruta_actual + [(nodo["var"], val_bool)]
             x2, y2 = ox + hijo["x"], oy + hijo["y"] - self._tope(hijo)
 
+            es_ruta_destacada = self._es_prefijo_seleccionado(ruta_hijo)
             es_camino_sat = hijo["estado"] in ("sat", "mixto")
-            color = RESALTADO_ARISTA if es_camino_sat else (INSAT_BORDE if hijo["estado"] == "insat" else ARISTA)
-            grosor = max(1, int(4 * self.zoom_level)) if es_camino_sat else max(1, int(2 * self.zoom_level))
 
-            self.canvas.create_line(x1, y1, x2, y2, fill=color, width=grosor)
+            if es_ruta_destacada:
+                color = SEL_ARISTA
+                grosor = max(2, int(6 * self.zoom_level))
+                fill_etiqueta = SEL_FONDO
+                color_texto = SEL_TEXTO
+            elif es_camino_sat:
+                color = RESALTADO_ARISTA
+                grosor = max(1, int(4 * self.zoom_level))
+                fill_etiqueta = TARJETA
+                color_texto = SAT_TEXTO
+            else:
+                color = INSAT_BORDE if hijo["estado"] == "insat" else ARISTA
+                grosor = max(1, int(2 * self.zoom_level))
+                fill_etiqueta = TARJETA
+                color_texto = INSAT_TEXTO
+
+            if es_ruta_destacada:
+                self.canvas.create_line(x1, y1, x2, y2, fill="#BAE6FD", width=grosor + 4, capstyle="round")
+
+            self.canvas.create_line(x1, y1, x2, y2, fill=color, width=grosor, capstyle="round")
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
 
-            bw = 12 * self.zoom_level
-            bh = 9 * self.zoom_level
+            bw = 13 * self.zoom_level if es_ruta_destacada else 12 * self.zoom_level
+            bh = 10 * self.zoom_level if es_ruta_destacada else 9 * self.zoom_level
             rect_redondeado(self.canvas, mx - bw, my - bh, mx + bw, my + bh, max(2, int(8 * self.zoom_level)),
-                            fill=TARJETA, outline=color)
+                            fill=fill_etiqueta, outline=color, width=2 if es_ruta_destacada else 1)
 
             f_size = max(7, int(9 * self.zoom_level))
             self.canvas.create_text(mx, my, text=etiqueta, font=(FUENTE, f_size, "bold"),
-                                    fill=SAT_TEXTO if es_camino_sat else INSAT_TEXTO)
-            self._aristas(hijo, ox, oy)
+                                    fill=color_texto)
+            self._aristas(hijo, ox, oy, ruta_actual=ruta_hijo)
 
-    def _nodos(self, nodo, ox, oy):
+    def _nodos(self, nodo, ox, oy, ruta_actual: list[tuple[str, bool]]):
         x, y = ox + nodo["x"], oy + nodo["y"]
         R = self.BASE_R * self.zoom_level
         HOJA_W = self.BASE_HOJA_W * self.zoom_level
         HOJA_H = self.BASE_HOJA_H * self.zoom_level
 
+        es_nodo_destacado = self._es_prefijo_seleccionado(ruta_actual)
+
         if nodo["hoja"]:
             sat = nodo["estado"] == "sat"
-            fondo, borde, texto = ((SAT_FONDO, SAT_BORDE, SAT_TEXTO) if sat
-                                   else (INSAT_FONDO, INSAT_BORDE, INSAT_TEXTO))
+            if es_nodo_destacado and sat:
+                fondo, borde, texto = SEL_FONDO, SEL_BORDE, SEL_TEXTO
+                grosor = max(2, int(4 * self.zoom_level))
+            elif sat:
+                fondo, borde, texto = SAT_FONDO, SAT_BORDE, SAT_TEXTO
+                grosor = max(1, int(3 * self.zoom_level))
+            else:
+                fondo, borde, texto = INSAT_FONDO, INSAT_BORDE, INSAT_TEXTO
+                grosor = 1
+
             w, h = HOJA_W / 2, HOJA_H / 2
-            grosor = max(1, int(3 * self.zoom_level)) if sat else 1
+            if es_nodo_destacado and sat:
+                rect_redondeado(self.canvas, x - w - 4, y - h - 4, x + w + 4, y + h + 4,
+                                max(4, int(14 * self.zoom_level)), fill="#E0F2FE", outline=SEL_ARISTA, width=2)
+
             rect_redondeado(self.canvas, x - w, y - h, x + w, y + h, max(3, int(12 * self.zoom_level)),
                             fill=fondo, outline=borde, width=grosor)
 
-            etiqueta = "✓ Satisface" if sat else "✗ No satisface"
+            etiqueta = "★ Satisface" if (es_nodo_destacado and sat) else ("✓ Satisface" if sat else "✗ No satisface")
             f_size = max(7, int(9 * self.zoom_level))
             self.canvas.create_text(x, y, text=etiqueta, fill=texto, font=(FUENTE, f_size, "bold"))
             return
 
-        es_camino_sat = nodo["estado"] in ("sat", "mixto")
-        borde_node = SAT_BORDE if es_camino_sat else VAR_BORDE
-        grosor_node = max(1, int(3 * self.zoom_level)) if es_camino_sat else max(1, int(1.5 * self.zoom_level))
+        if es_nodo_destacado:
+            fill_node = SEL_FONDO
+            borde_node = SEL_BORDE
+            texto_node = SEL_TEXTO
+            grosor_node = max(2, int(4 * self.zoom_level))
+            self.canvas.create_oval(x - R - 4, y - R - 4, x + R + 4, y + R + 4,
+                                    fill="#E0F2FE", outline=SEL_ARISTA, width=2)
+        else:
+            es_camino_sat = nodo["estado"] in ("sat", "mixto")
+            fill_node = VAR_FONDO
+            borde_node = SAT_BORDE if es_camino_sat else VAR_BORDE
+            texto_node = VAR_TEXTO
+            grosor_node = max(1, int(3 * self.zoom_level)) if es_camino_sat else max(1, int(1.5 * self.zoom_level))
 
         self.canvas.create_oval(x - R, y - R, x + R, y + R,
-                                fill=VAR_FONDO, outline=borde_node, width=grosor_node)
+                                fill=fill_node, outline=borde_node, width=grosor_node)
 
         f_size = max(8, int(11 * self.zoom_level))
-        self.canvas.create_text(x, y, text=nodo["var"], fill=VAR_TEXTO,
+        self.canvas.create_text(x, y, text=nodo["var"], fill=texto_node,
                                 font=(FUENTE, f_size, "bold"))
 
-        self._nodos(nodo["verdadero"], ox, oy)
-        self._nodos(nodo["falso"], ox, oy)
+        self._nodos(nodo["verdadero"], ox, oy, ruta_actual=ruta_actual + [(nodo["var"], True)])
+        self._nodos(nodo["falso"], ox, oy, ruta_actual=ruta_actual + [(nodo["var"], False)])
 
 
 class App(tk.Tk):

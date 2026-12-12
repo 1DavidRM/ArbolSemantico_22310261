@@ -8,10 +8,10 @@ import sys
 import textwrap
 from pathlib import Path
 
-VERSION = "v7 (Árbol Conjunto con Zoom y Filtros)"
+VERSION = "v8 (Encadenamiento + Selección Visual de Rama)"
 COMANDO_VOLVER = "volver"
 ARCHIVO_JSON = Path(__file__).resolve().parent / "proposiciones.json"
-MAX_VARIABLES = 10  # Permite evaluar hasta 10 variables atómicas simultáneas
+MAX_VARIABLES = 10
 
 CONECTORES_PALABRA = {
     "y": "∧",
@@ -352,6 +352,30 @@ def obtener_ramificaciones_satisfechas(nodo: dict, camino_actual: list[tuple[str
     res.extend(obtener_ramificaciones_satisfechas(nodo["verdadero"], camino_actual + [(nodo["var"], True)]))
     res.extend(obtener_ramificaciones_satisfechas(nodo["falso"], camino_actual + [(nodo["var"], False)]))
     return res
+
+
+def formatear_traduccion_encadenamiento(
+    camino: list[tuple[str, bool]],
+    letra_a_prop: dict[str, str],
+    modo: str = "adelante"
+) -> str:
+    if not camino:
+        return "Se satisface para cualquier valor de las proposiciones (Tautología)"
+
+    frases = [
+        f"{'' if val else 'no '}{letra_a_prop.get(var, var)}"
+        for var, val in camino
+    ]
+
+    if len(frases) == 1:
+        return frases[0]
+
+    premisas = " y ".join(frases[:-1])
+    conclusion = frases[-1]
+
+    if modo == "atras":
+        return f"{conclusion} si {premisas}"
+    return f"si {premisas} entonces {conclusion}"
 
 
 def registrar_texto(texto: str) -> dict | None:
