@@ -1,63 +1,70 @@
 {
   "version": 1,
   "proposiciones_atomicas": [
+    "iré a trabajar",
+    "iré a trabajar si llueve",
     "llueve",
-    "me muevo en coche",
-    "me presentare al trabajo"
+    "sí hace sol",
+    "tengo coche"
   ],
   "reglas": {
+    "001": {
+      "original": "si llueve y tengo coche entonces iré a trabajar",
+      "proposiciones": [
+        "llueve",
+        "tengo coche",
+        "iré a trabajar"
+      ],
+      "negadas": [
+        false,
+        false,
+        false
+      ],
+      "letras": [
+        "p",
+        "q",
+        "r"
+      ],
+      "conectores": [
+        "∧",
+        "⇒"
+      ],
+      "esquema": "(p ∧ q) ⇒ r",
+      "tipos": [
+        "Conjunción (∧)",
+        "Condicional (⇒)"
+      ]
+    },
+    "002": {
+      "original": "sí hace sol entonces iré a trabajar",
+      "proposiciones": [
+        "sí hace sol",
+        "iré a trabajar"
+      ],
+      "negadas": [
+        false,
+        false
+      ],
+      "letras": [
+        "p",
+        "q"
+      ],
+      "conectores": [
+        "⇒"
+      ],
+      "esquema": "p ⇒ q",
+      "tipos": [
+        "Condicional (⇒)"
+      ]
+    },
     "003": {
-      "original": "si llueve entonces me muevo en coche",
+      "original": "no iré a trabajar si llueve y no tengo coche",
       "proposiciones": [
-        "llueve",
-        "me muevo en coche"
+        "iré a trabajar si llueve",
+        "tengo coche"
       ],
       "negadas": [
-        false,
-        false
-      ],
-      "letras": [
-        "p",
-        "q"
-      ],
-      "conectores": [
-        "⇒"
-      ],
-      "esquema": "p ⇒ q",
-      "tipos": [
-        "Condicional (⇒)"
-      ]
-    },
-    "004": {
-      "original": "me muevo en coche entonces me presentare al trabajo",
-      "proposiciones": [
-        "me muevo en coche",
-        "me presentare al trabajo"
-      ],
-      "negadas": [
-        false,
-        false
-      ],
-      "letras": [
-        "p",
-        "q"
-      ],
-      "conectores": [
-        "⇒"
-      ],
-      "esquema": "p ⇒ q",
-      "tipos": [
-        "Condicional (⇒)"
-      ]
-    },
-    "005": {
-      "original": "si llueve entonces no me presentare al trabajo",
-      "proposiciones": [
-        "llueve",
-        "me presentare al trabajo"
-      ],
-      "negadas": [
-        false,
+        true,
         true
       ],
       "letras": [
@@ -65,11 +72,11 @@
         "q"
       ],
       "conectores": [
-        "⇒"
+        "∧"
       ],
-      "esquema": "p ⇒ ~q",
+      "esquema": "~p ∧ ~q",
       "tipos": [
-        "Condicional (⇒)",
+        "Conjunción (∧)",
         "Negación (~)"
       ]
     }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 
 try:
     import tkinter as tk
@@ -9,6 +10,16 @@ try:
 except ImportError:
     print("Esta instalación de Python no incluye tkinter.")
     sys.exit(1)
+
+try:
+    import speech_recognition as sr
+except ImportError:
+    sr = None
+
+try:
+    import pyttsx3
+except ImportError:
+    pyttsx3 = None
 
 import proposiciones as logica
 
@@ -34,6 +45,8 @@ SEL_ARISTA = "#38BDF8"
 ESTILOS = {
     "primario": ("#CFDDF7", "#BFD1F3", "#27427A"),
     "peligro": ("#FBE0E0", "#F6CCCC", "#9A3B3B"),
+    "microfono_activo": ("#FEE2E2", "#FECACA", "#991B1B"),
+    "voz": ("#D1FAE5", "#A7F3D0", "#065F46"),
     "pestana": (BARRA, "#EEF2F9", SUAVE),
     "pestana_activa": ("#E3ECFB", "#E3ECFB", "#27427A"),
     "sat": (SAT_FONDO, SAT_FONDO, SAT_TEXTO),
@@ -73,6 +86,14 @@ class BotonRedondeado(tk.Canvas):
         self._estilo = estilo
         self._dibujar()
 
+    def set_texto(self, texto, estilo=None):
+        self._texto = texto
+        if estilo is not None:
+            self._estilo = estilo
+        self._ancho = tkfont.Font(font=self._fuente).measure(texto) + 24
+        self.config(width=self._ancho)
+        self._dibujar()
+
     def _dibujar(self):
         fondo, hover, texto = ESTILOS.get(self._estilo, ESTILOS["primario"])
         color = hover if (self._sobre and self._comando) else fondo
@@ -105,10 +126,16 @@ class VistaAgregar(tk.Frame):
     def __init__(self, master, app):
         super().__init__(master, bg=BG)
         self.app = app
+        self._grabando = False
+        self._hilo_grabacion = None
+        self._frames_audio = []
+        self._sample_rate = 16000
+        self._sample_width = 2
+
         entrada = tarjeta(self, fill="x", padx=28, pady=(24, 12))
         tk.Label(entrada, text="Agregar Proposiciones y Reglas", font=(FUENTE, 14, "bold"),
                  bg=TARJETA, fg=TEXTO).pack(anchor="w", padx=22, pady=(18, 2))
-        tk.Label(entrada, text="Escribe una regla por línea. Conectores: y, o, o...o, si...entonces, si y solo si, no",
+        tk.Label(entrada, text="Escribe una regla por línea o díctala con el micrófono. Conectores: y, o, o...o, si...entonces, si y solo si, no",
                  font=(FUENTE, 10), bg=TARJETA, fg=SUAVE).pack(anchor="w", padx=22, pady=(0, 10))
 
         self.entrada = tk.Text(
@@ -123,6 +150,16 @@ class VistaAgregar(tk.Frame):
         fila.pack(fill="x", padx=22, pady=(0, 18))
         BotonRedondeado(fila, "Guardar Reglas", self.guardar).pack(side="left")
 
+        self.btn_microfono = BotonRedondeado(
+            fila, "Activar Micrófono", self.alternar_microfono, estilo="primario"
+        )
+        self.btn_microfono.pack(side="left", padx=(10, 0))
+
+        self.lbl_estado_mic = tk.Label(
+            fila, text="", font=(FUENTE, 9, "italic"), bg=TARJETA, fg=SUAVE
+        )
+        self.lbl_estado_mic.pack(side="left", padx=(12, 0))
+
         detalle = tarjeta(self, fill="both", expand=True, padx=28, pady=(0, 24))
         tk.Label(detalle, text="Resultado del Procesamiento", font=(FUENTE, 11, "bold"),
                  bg=TARJETA, fg=TEXTO).pack(anchor="w", padx=22, pady=(14, 6))
@@ -132,6 +169,96 @@ class VistaAgregar(tk.Frame):
 
     def al_mostrar(self):
         self.entrada.focus_set()
+
+    def _escribir_salida(self, mensaje: str):
+        self.salida.config(state="normal")
+        self.salida.delete("1.0", "end")
+        self.salida.insert("1.0", mensaje)
+        self.salida.config(state="disabled")
+
+    def alternar_microfono(self):
+        if sr is None:
+            messagebox.showerror(
+                "Librería faltante",
+                "No se encontró 'SpeechRecognition' o 'PyAudio'.\n"
+                "Instálalos en la terminal de Visual Studio con:\n"
+                "pip install SpeechRecognition pyaudio"
+            )
+            return
+
+        if not self._grabando:
+            self._iniciar_grabacion()
+        else:
+            self._detener_y_transcribir()
+
+    def _iniciar_grabacion(self):
+        self._grabando = True
+        self._frames_audio = []
+        self.btn_microfono.set_texto("Desactivar y Transcribir", estilo="microfono_activo")
+        self.lbl_estado_mic.config(text="Escuchando... habla ahora y vuelve a presionar el botón al terminar.", fg=INSAT_TEXTO)
+
+        self._hilo_grabacion = threading.Thread(target=self._capturar_audio_worker, daemon=True)
+        self._hilo_grabacion.start()
+
+    def _capturar_audio_worker(self):
+        try:
+            with sr.Microphone() as source:
+                self._sample_rate = source.SAMPLE_RATE
+                self._sample_width = source.SAMPLE_WIDTH
+                while self._grabando:
+                    buffer = source.stream.read(source.CHUNK)
+                    if buffer:
+                        self._frames_audio.append(buffer)
+        except Exception as err:
+            self._grabando = False
+            self.after(0, lambda e=err: self._error_microfono(f"Error al acceder al micrófono: {e}"))
+
+    def _detener_y_transcribir(self):
+        self._grabando = False
+        self.btn_microfono.set_texto("Activar Micrófono", estilo="primario")
+        self.lbl_estado_mic.config(text="Transcribiendo audio capturado...", fg=VAR_TEXTO)
+
+        threading.Thread(target=self._transcribir_worker, daemon=True).start()
+
+    def _transcribir_worker(self):
+        if self._hilo_grabacion and self._hilo_grabacion.is_alive():
+            self._hilo_grabacion.join(timeout=1.5)
+
+        if not self._frames_audio:
+            self.after(0, lambda: self._error_microfono("No se capturó audio del micrófono."))
+            return
+
+        raw_data = b"".join(self._frames_audio)
+        audio_data = sr.AudioData(raw_data, self._sample_rate, self._sample_width)
+        reconocedor = sr.Recognizer()
+
+        try:
+            texto_transcrito = reconocedor.recognize_google(audio_data, language="es-MX")
+            self.after(0, lambda t=texto_transcrito: self._al_completar_transcripcion(t))
+        except sr.UnknownValueError:
+            self.after(0, lambda: self._error_microfono("No se pudo entender el audio. Intenta hablar más claro."))
+        except sr.RequestError as err:
+            self.after(0, lambda e=err: self._error_microfono(f"Error de conexión con el servicio de voz: {e}"))
+        except Exception as err:
+            self.after(0, lambda e=err: self._error_microfono(f"Error inesperado al transcribir: {e}"))
+
+    def _al_completar_transcripcion(self, texto: str):
+        self.lbl_estado_mic.config(text="Transcripción completada.", fg=SAT_TEXTO)
+        contenido_actual = self.entrada.get("1.0", "end").strip()
+        if contenido_actual:
+            self.entrada.insert("end", f"\n{texto}")
+        else:
+            self.entrada.insert("1.0", texto)
+        self.entrada.focus_set()
+        self._escribir_salida(
+            f"Texto transcrito desde el micrófono:\n\"{texto}\"\n\n"
+            "Revisa la proposición en el cuadro superior y haz clic en 'Guardar Reglas'."
+        )
+
+    def _error_microfono(self, mensaje: str):
+        self._grabando = False
+        self.btn_microfono.set_texto("Activar Micrófono", estilo="primario")
+        self.lbl_estado_mic.config(text=mensaje, fg=INSAT_TEXTO)
 
     def guardar(self, _=None):
         lineas = [l.strip() for l in self.entrada.get("1.0", "end").splitlines() if l.strip()]
@@ -143,10 +270,10 @@ class VistaAgregar(tk.Frame):
             if res:
                 guardadas += 1
         self.entrada.delete("1.0", "end")
-        self.salida.config(state="normal")
-        self.salida.delete("1.0", "end")
-        self.salida.insert("1.0", f"Se procesaron {len(lineas)} línea(s). Reglas registradas: {guardadas}.\n\nPuedes ir a la pestaña 'Árbol Semántico Conjunto' para visualizar el diagrama completo.")
-        self.salida.config(state="disabled")
+        self._escribir_salida(
+            f"Se procesaron {len(lineas)} línea(s). Reglas registradas: {guardadas}.\n\n"
+            "Puedes ir a la pestaña 'Árbol Semántico Conjunto' para visualizar el diagrama completo."
+        )
         return "break"
 
 
@@ -253,6 +380,7 @@ class VistaArbol(tk.Frame):
         self.camino_seleccionado = []
         self.arbol_actual = None
         self._ignorando_seleccion = False
+        self._hablando = False
 
         controles = tk.Frame(self, bg=BG)
         controles.pack(fill="x", padx=28, pady=(14, 4))
@@ -294,6 +422,12 @@ class VistaArbol(tk.Frame):
             command=self._limpiar_seleccion_rama, bg="#F1F5F9", fg=TEXTO, relief="solid", bd=1
         )
         btn_limpiar_sel.pack(side="right", padx=(8, 0))
+
+        self.btn_dictar_rama = tk.Button(
+            barra_tabla, text="🔊 Dictar rama seleccionada", font=(FUENTE, 8, "bold"),
+            command=self._dictar_rama_seleccionada, bg=SAT_FONDO, fg=SAT_TEXTO, relief="solid", bd=1
+        )
+        self.btn_dictar_rama.pack(side="right", padx=(8, 0))
 
         frame_enc = tk.Frame(barra_tabla, bg="#EEF2F9", padx=8, pady=2)
         frame_enc.pack(side="right")
@@ -344,6 +478,58 @@ class VistaArbol(tk.Frame):
         self.canvas.bind("<ButtonPress-1>", lambda e: self.canvas.scan_mark(e.x, e.y))
         self.canvas.bind("<B1-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
         self.canvas.bind("<Control-MouseWheel>", self._on_mousewheel_zoom)
+
+    def _dictar_rama_seleccionada(self):
+        if pyttsx3 is None:
+            messagebox.showerror(
+                "Librería faltante",
+                "No se encontró 'pyttsx3'.\n"
+                "Instálalo en la terminal de Visual Studio con:\n"
+                "pip install pyttsx3"
+            )
+            return
+
+        seleccion = self.tree_ramas.selection()
+        if not seleccion:
+            messagebox.showinfo(
+                "Sin selección",
+                "Por favor selecciona primero una fila de la tabla de ramas para dictarla en voz alta."
+            )
+            return
+
+        if self._hablando:
+            return
+
+        valores = self.tree_ramas.item(seleccion[0], "values")
+        if not valores or len(valores) < 2:
+            return
+
+        texto_a_dictar = valores[1]
+        self._hablando = True
+        self.btn_dictar_rama.config(text="🔊 Dictando...", state="disabled")
+
+        threading.Thread(
+            target=self._dictar_worker, args=(texto_a_dictar,), daemon=True
+        ).start()
+
+    def _dictar_worker(self, texto: str):
+        try:
+            motor = pyttsx3.init()
+            motor.setProperty("rate", 160)
+            for voz in motor.getProperty("voices"):
+                nombre_voz = (voz.name or "").lower()
+                id_voz = (voz.id or "").lower()
+                if "spanish" in nombre_voz or "español" in nombre_voz or "es-" in id_voz or "es_" in id_voz:
+                    motor.setProperty("voice", voz.id)
+                    break
+            motor.say(texto)
+            motor.runAndWait()
+            motor.stop()
+        except Exception as err:
+            self.after(0, lambda e=err: messagebox.showerror("Error de voz", f"No se pudo reproducir el texto: {e}"))
+        finally:
+            self._hablando = False
+            self.after(0, lambda: self.btn_dictar_rama.config(text="🔊 Dictar rama seleccionada", state="normal"))
 
     def _on_mousewheel_zoom(self, event):
         if event.delta > 0:
